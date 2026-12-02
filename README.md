@@ -71,6 +71,59 @@ if (service.needsReEncryption(encrypted)) {
 `securegeer/jwt` exposes the same pattern via `JWTWithRotation` and its own
 `initKeyRotationFromEnv`.
 
+## Error types
+
+Errors are exported from the same subpath as the functions that throw them, and every error sets a
+distinct `name`, so you can use `instanceof` to tell them apart.
+
+```ts
+import { verifyJwt, JWTExpiredError, JWTError } from 'securegeer/jwt';
+
+try {
+  await verifyJwt(token, secret, { algorithm: 'HS256' });
+} catch (err) {
+  if (err instanceof JWTExpiredError) {
+    // token expired
+  } else if (err instanceof JWTError) {
+    // any other JWT failure
+  }
+}
+```
+
+### `securegeer/jwt`
+
+All errors extend `JWTError`.
+
+| Error                       | Thrown when                                     |
+| --------------------------- | ----------------------------------------------- |
+| `JWTError`                  | Base class for all JWT errors                   |
+| `JWTInvalidFormatError`     | Token is not 3 dot-separated parts              |
+| `JWTInvalidHeaderError`     | Header cannot be decoded or is malformed        |
+| `JWTInvalidPayloadError`    | Payload cannot be decoded or is malformed       |
+| `JWTInvalidTokenError`      | Token is otherwise invalid                      |
+| `JWTInvalidSignatureError`  | Signature verification fails                    |
+| `JWTAlgorithmMismatchError` | Token `alg` differs from the expected algorithm |
+| `JWTInvalidTokenTypeError`  | Header `typ` is not `JWT`                       |
+| `JWTExpiredError`           | Token has expired (`exp`)                       |
+| `JWTNotBeforeError`         | Token is not yet valid (`nbf`)                  |
+| `JWTIssuerMismatchError`    | `iss` differs from the expected issuer          |
+| `JWTSubjectMismatchError`   | `sub` differs from the expected subject         |
+| `JWTAudienceMismatchError`  | `aud` differs from the expected audience        |
+| `JWTInvalidTimeFormatError` | Time string is not like `1h` or `7d`            |
+
+### `securegeer/encryption`
+
+| Error                       | Extends           | Thrown when                                              |
+| --------------------------- | ----------------- | -------------------------------------------------------- |
+| `EncryptionError`           | `Error`           | Encryption fails                                         |
+| `InvalidKeyError`           | `EncryptionError` | The secret or key is invalid                             |
+| `DecryptionError`           | `Error`           | Decryption fails                                         |
+| `InvalidCiphertextError`    | `DecryptionError` | Ciphertext is not in the expected format                 |
+| `AuthenticationFailedError` | `DecryptionError` | GCM authentication fails (wrong secret or tampered data) |
+
+Key rotation helpers, `hash`, and `hmac` throw plain `Error`s for misconfiguration (for example
+missing secrets in the environment or an invalid hash format).
+
 ## Scripts
 
 | Script              | Description                      |
