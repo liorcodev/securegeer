@@ -71,6 +71,11 @@ if (service.needsReEncryption(encrypted)) {
 `securegeer/jwt` exposes the same pattern via `JWTWithRotation` and its own
 `initKeyRotationFromEnv`.
 
+### JWT secrets
+
+`jwt`, `verifyJwt` and `JWTWithRotation` require a secret of at least 32 characters. Use a random
+one, for example from `generateSecret()`.
+
 ## Error types
 
 Errors are exported from the same subpath as the functions that throw them, and every error sets a
@@ -109,7 +114,8 @@ All errors extend `JWTError`.
 | `JWTIssuerMismatchError`    | `iss` differs from the expected issuer          |
 | `JWTSubjectMismatchError`   | `sub` differs from the expected subject         |
 | `JWTAudienceMismatchError`  | `aud` differs from the expected audience        |
-| `JWTInvalidTimeFormatError` | Time string is not like `1h` or `7d`            |
+| `JWTInvalidTimeFormatError` | Time value is not finite or not like `1h`/`7d`  |
+| `JWTInvalidSecretError`     | Secret is missing or under 32 characters        |
 
 ### `securegeer/encryption`
 

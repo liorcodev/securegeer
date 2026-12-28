@@ -4,7 +4,7 @@
  */
 
 import { encrypt, decrypt } from './encryption.js';
-import { InvalidCiphertextError } from './errors.js';
+import { DecryptionError, InvalidCiphertextError } from './errors.js';
 import { EncryptionKeyRotation } from './key-rotation.js';
 
 /**
@@ -66,7 +66,9 @@ export class EncryptionWithRotation {
       }
     }
 
-    throw new Error('Decryption failed: Unable to decrypt with any available secret version');
+    throw new DecryptionError(
+      'Decryption failed: Unable to decrypt with any available secret version'
+    );
   }
 
   /**
@@ -77,7 +79,7 @@ export class EncryptionWithRotation {
     try {
       return JSON.parse(decrypted) as T;
     } catch (error) {
-      throw new Error('Failed to parse decrypted data as JSON');
+      throw new DecryptionError('Failed to parse decrypted data as JSON');
     }
   }
 

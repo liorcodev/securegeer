@@ -7,6 +7,7 @@ import {
   JWTInvalidFormatError,
   JWTInvalidHeaderError,
   JWTInvalidPayloadError,
+  JWTInvalidSecretError,
   JWTInvalidSignatureError,
   JWTInvalidTimeFormatError,
   JWTInvalidTokenError,
@@ -37,8 +38,30 @@ const base64UrlEncode = (data: string): string => toBase64Url(new TextEncoder().
 
 const base64UrlDecode = (data: string): string => new TextDecoder().decode(fromBase64Url(data));
 
+const MIN_SECRET_LENGTH = 32;
+
+const assertSecret = (secret: string): void => {
+  if (typeof secret !== 'string' || secret.trim().length < MIN_SECRET_LENGTH) {
+    throw new JWTInvalidSecretError(MIN_SECRET_LENGTH);
+  }
+};
+
+const isObject = (value: unknown): boolean => typeof value === 'object' && value !== null;
+
+// Padding, whitespace and unused trailing bits would give one signature several spellings
+const isCanonicalBase64Url = (data: string): boolean => {
+  try {
+    return toBase64Url(fromBase64Url(data)) === data;
+  } catch {
+    return false;
+  }
+};
+
 export const parseTime = (time: string | number): number => {
-  if (typeof time === 'number') return time;
+  if (typeof time === 'number') {
+    if (!Number.isFinite(time)) throw new JWTInvalidTimeFormatError(String(time));
+    return time;
+  }
   const match = time.match(/^(\d+)([smhdw])$/);
   if (!match) throw new JWTInvalidTimeFormatError(time);
   const value = parseInt(match[1]!, 10);
@@ -51,6 +74,8 @@ export const jwt = async <T = Record<string, unknown>>(
   secret: string,
   options: JWTSignOptions // REQUIRED
 ): Promise<string> => {
+  assertSecret(secret);
+
   const header: JWTHeader = {
     alg: options.algorithm,
     typ: 'JWT',
@@ -61,8 +86,8 @@ export const jwt = async <T = Record<string, unknown>>(
   const claims: JWTPayload = { ...payload };
 
   if (!claims.iat) claims.iat = now;
-  if (options.expiresIn) claims.exp = now + parseTime(options.expiresIn);
-  if (options.notBefore) claims.nbf = now + parseTime(options.notBefore);
+  if (options.expiresIn !== undefined) claims.exp = now + parseTime(options.expiresIn);
+  if (options.notBefore !== undefined) claims.nbf = now + parseTime(options.notBefore);
   if (options.issuer) claims.iss = options.issuer;
   if (options.subject) claims.sub = options.subject;
   if (options.audience) claims.aud = options.audience;
@@ -81,6 +106,8 @@ export const verifyJwt = async <T = Record<string, unknown>>(
   secret: string,
   options: JWTVerifyOptions // REQUIRED
 ): Promise<JWTPayload<T>> => {
+  assertSecret(secret);
+
   const parts = token.split('.');
   if (parts.length !== 3) throw new JWTInvalidFormatError();
 
@@ -92,6 +119,7 @@ export const verifyJwt = async <T = Record<string, unknown>>(
   } catch {
     throw new JWTInvalidHeaderError();
   }
+  if (typeof header?.alg !== 'string') throw new JWTInvalidHeaderError();
 
   if (header.alg !== options.algorithm) {
     throw new JWTAlgorithmMismatchError(options.algorithm, header.alg);
@@ -100,12 +128,9 @@ export const verifyJwt = async <T = Record<string, unknown>>(
   if (header.typ !== 'JWT') throw new JWTInvalidTokenTypeError();
 
   const message = `${encodedHeader}.${encodedPayload}`;
-  const isValid = await hmacVerify(
-    message,
-    encodedSignature,
-    secret,
-    ALGORITHM_HASH_MAP[header.alg]
-  );
+  const isValid =
+    isCanonicalBase64Url(encodedSignature) &&
+    (await hmacVerify(message, encodedSignature, secret, ALGORITHM_HASH_MAP[header.alg]));
   if (!isValid) throw new JWTInvalidSignatureError();
 
   let payload: JWTPayload<T>;
@@ -114,14 +139,21 @@ export const verifyJwt = async <T = Record<string, unknown>>(
   } catch {
     throw new JWTInvalidPayloadError();
   }
+  if (
+    !isObject(payload) ||
+    (payload.exp !== undefined && typeof payload.exp !== 'number') ||
+    (payload.nbf !== undefined && typeof payload.nbf !== 'number')
+  ) {
+    throw new JWTInvalidPayloadError();
+  }
 
   const now = Math.floor(Date.now() / 1000);
   const clockTolerance = options.clockTolerance ?? 0;
 
-  if (payload.exp && now > payload.exp + clockTolerance) {
+  if (payload.exp !== undefined && now > payload.exp + clockTolerance) {
     throw new JWTExpiredError();
   }
-  if (payload.nbf && now < payload.nbf - clockTolerance) {
+  if (payload.nbf !== undefined && now < payload.nbf - clockTolerance) {
     throw new JWTNotBeforeError();
   }
   if (options.issuer && payload.iss !== options.issuer) {
@@ -145,11 +177,14 @@ export const decodeJwt = (token: string): { header: JWTHeader; payload: JWTPaylo
   const parts = token.split('.');
   if (parts.length !== 3) throw new JWTInvalidFormatError();
 
+  let header: JWTHeader;
+  let payload: JWTPayload;
   try {
-    const header = JSON.parse(base64UrlDecode(parts[0]!)) as JWTHeader;
-    const payload = JSON.parse(base64UrlDecode(parts[1]!)) as JWTPayload;
-    return { header, payload };
+    header = JSON.parse(base64UrlDecode(parts[0]!)) as JWTHeader;
+    payload = JSON.parse(base64UrlDecode(parts[1]!)) as JWTPayload;
   } catch {
     throw new JWTInvalidTokenError();
   }
+  if (!isObject(header) || !isObject(payload)) throw new JWTInvalidTokenError();
+  return { header, payload };
 };

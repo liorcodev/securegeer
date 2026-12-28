@@ -60,7 +60,7 @@ export class EncryptionKeyRotation {
    */
   getValidSecrets(): Array<{ secret: string; version: number }> {
     const validVersions: Array<{ secret: string; version: number }> = [];
-    const minVersion = this.config.currentVersion - (this.config.gracePeriodVersions || 1);
+    const minVersion = this.config.currentVersion - (this.config.gracePeriodVersions ?? 1);
 
     for (let version = this.config.currentVersion; version >= minVersion; version--) {
       const secret = this.config.secrets.get(version);
@@ -76,7 +76,7 @@ export class EncryptionKeyRotation {
    * Check if a specific version is still valid for decryption
    */
   isVersionValid(version: number): boolean {
-    const minVersion = this.config.currentVersion - (this.config.gracePeriodVersions || 1);
+    const minVersion = this.config.currentVersion - (this.config.gracePeriodVersions ?? 1);
     return version >= minVersion && version <= this.config.currentVersion;
   }
 }

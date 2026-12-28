@@ -1,6 +1,6 @@
 {
   "name": "securegeer",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "description": "Web Crypto utilities: AES-GCM encryption, JWT, HMAC and hashing, with key rotation support",
   "type": "module",
   "sideEffects": false,

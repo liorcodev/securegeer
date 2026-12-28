@@ -4,6 +4,7 @@
  */
 
 import { jwt, verifyJwt, decodeJwt } from './jwt.js';
+import { JWTInvalidSignatureError } from './errors.js';
 import { JWTKeyRotation } from './key-rotation.js';
 import type { JWTPayload, JWTSignOptions, JWTVerifyOptions } from './types.js';
 
@@ -62,7 +63,9 @@ export class JWTWithRotation {
       try {
         return await verifyJwt<T>(token, secret, options);
       } catch (error) {
-        lastError = error as Error;
+        // Only a signature mismatch can be resolved by another secret
+        if (!(error instanceof JWTInvalidSignatureError)) throw error;
+        lastError = error;
       }
     }
 

@@ -7,6 +7,7 @@ import {
   JWTInvalidFormatError,
   JWTInvalidHeaderError,
   JWTInvalidPayloadError,
+  JWTInvalidSecretError,
   JWTInvalidSignatureError,
   JWTInvalidTimeFormatError,
   JWTInvalidTokenError,
@@ -25,7 +26,9 @@ import {
 } from '../src/jwt/index.js';
 import { hmacSign } from '../src/hmac/index.js';
 
-const SECRET = 'jwt-secret-value';
+const SECRET = 'jwt-secret-value-of-32-characters';
+const ONE = 'secret-one-value-of-32-characters';
+const TWO = 'secret-two-value-of-32-characters';
 
 const b64 = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
 
@@ -56,7 +59,7 @@ describe('jwt', () => {
 
   test('rejects wrong secret, wrong algorithm and expired tokens', async () => {
     const token = await jwt({}, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
-    await expect(verifyJwt(token, 'another-secret', { algorithm: 'HS256' })).rejects.toBeInstanceOf(
+    await expect(verifyJwt(token, ONE, { algorithm: 'HS256' })).rejects.toBeInstanceOf(
       JWTInvalidSignatureError
     );
     await expect(verifyJwt(token, SECRET, { algorithm: 'HS512' })).rejects.toBeInstanceOf(
@@ -198,6 +201,69 @@ describe('jwt', () => {
     );
   });
 
+  test('never drops a zero or invalid lifetime', async () => {
+    const options = { algorithm: 'HS256' } as const;
+    const { payload } = decodeJwt(await jwt({}, SECRET, { ...options, expiresIn: 0 }));
+    expect(payload.exp).toBe(payload.iat);
+
+    for (const bad of [NaN, Infinity, '']) {
+      await expect(jwt({}, SECRET, { ...options, expiresIn: bad })).rejects.toBeInstanceOf(
+        JWTInvalidTimeFormatError
+      );
+      await expect(jwt({}, SECRET, { ...options, notBefore: bad })).rejects.toBeInstanceOf(
+        JWTInvalidTimeFormatError
+      );
+    }
+  });
+
+  test('validates the type of exp and nbf, including exp 0', async () => {
+    const options = { algorithm: 'HS256' } as const;
+    const header = { alg: 'HS256', typ: 'JWT' };
+    await expect(
+      verifyJwt(await forge(header, { exp: 0 }), SECRET, options)
+    ).rejects.toBeInstanceOf(JWTExpiredError);
+
+    for (const claims of [{ exp: 'never' }, { exp: null }, { nbf: 'now' }]) {
+      await expect(verifyJwt(await forge(header, claims), SECRET, options)).rejects.toBeInstanceOf(
+        JWTInvalidPayloadError
+      );
+    }
+  });
+
+  test('rejects secrets shorter than 32 characters when signing and verifying', async () => {
+    const options = { algorithm: 'HS256' } as const;
+    const token = await jwt({}, SECRET, options);
+    for (const bad of ['', 'a'.repeat(31), ' '.repeat(40), undefined as unknown as string]) {
+      await expect(jwt({}, bad, options)).rejects.toBeInstanceOf(JWTInvalidSecretError);
+      await expect(verifyJwt(token, bad, options)).rejects.toBeInstanceOf(JWTInvalidSecretError);
+    }
+    await expect(jwt({}, 'a'.repeat(32), options)).resolves.toBeDefined();
+  });
+
+  test('throws JWTError for headers and payloads that are not objects', async () => {
+    const options = { algorithm: 'HS256' } as const;
+    for (const header of [null, 1, { alg: { toString: 1 } }]) {
+      await expect(verifyJwt(`${b64(header)}.e30.sig`, SECRET, options)).rejects.toBeInstanceOf(
+        JWTInvalidHeaderError
+      );
+    }
+    await expect(
+      verifyJwt(await forge({ alg: 'HS256', typ: 'JWT' }, b64(null)), SECRET, options)
+    ).rejects.toBeInstanceOf(JWTInvalidPayloadError);
+    expect(() => decodeJwt(`${b64(null)}.e30.sig`)).toThrow(JWTInvalidTokenError);
+    expect(() => decodeJwt(`e30.${b64(null)}.sig`)).toThrow(JWTInvalidTokenError);
+  });
+
+  test('rejects other encodings of a valid signature', async () => {
+    const options = { algorithm: 'HS256' } as const;
+    const token = await jwt({}, SECRET, options);
+    for (const altered of [`${token}=`, `${token} `]) {
+      await expect(verifyJwt(altered, SECRET, options)).rejects.toBeInstanceOf(
+        JWTInvalidSignatureError
+      );
+    }
+  });
+
   test('all errors extend JWTError', async () => {
     const token = await jwt({}, SECRET, { algorithm: 'HS256', expiresIn: -10 });
     const error = await verifyJwt(token, SECRET, { algorithm: 'HS256' }).catch(e => e);
@@ -214,7 +280,7 @@ describe('jwt', () => {
 describe('jwt key rotation', () => {
   test('tokens signed with the previous version still verify', async () => {
     const v1 = new JWTWithRotation(
-      new JWTKeyRotation({ currentVersion: 1, secrets: new Map([[1, 'secret-one-value']]) })
+      new JWTKeyRotation({ currentVersion: 1, secrets: new Map([[1, ONE]]) })
     );
     const token = await v1.sign({ a: 1 }, { algorithm: 'HS256', expiresIn: '1h' });
     expect(decodeJwt(token).header.kid).toBe('v1');
@@ -222,8 +288,8 @@ describe('jwt key rotation', () => {
     const v2 = new JWTWithRotation(
       initKeyRotationFromEnv({
         JWT_CURRENT_VERSION: '2',
-        JWT_SECRET_V1: 'secret-one-value',
-        JWT_SECRET_V2: 'secret-two-value'
+        JWT_SECRET_V1: ONE,
+        JWT_SECRET_V2: TWO
       })
     );
     expect((await v2.verify<{ a: number }>(token, { algorithm: 'HS256' })).a).toBe(1);
@@ -231,11 +297,22 @@ describe('jwt key rotation', () => {
   });
 
   const secrets = new Map([
-    [1, 'secret-one-value'],
-    [2, 'secret-two-value'],
-    [3, 'secret-three-value']
+    [1, ONE],
+    [2, TWO],
+    [3, 'secret-three-value-of-32-characters']
   ]);
   const options = { algorithm: 'HS256' } as const;
+
+  test('gracePeriodVersions 0 rejects the previous version', async () => {
+    const v1 = new JWTWithRotation(new JWTKeyRotation({ currentVersion: 1, secrets }));
+    const token = await v1.sign({}, options);
+    const strict = new JWTKeyRotation({ currentVersion: 2, secrets, gracePeriodVersions: 0 });
+    expect(strict.getValidSecrets().map(s => s.version)).toEqual([2]);
+    expect(strict.isVersionValid(1)).toBe(false);
+    await expect(new JWTWithRotation(strict).verify(token, options)).rejects.toBeInstanceOf(
+      JWTInvalidSignatureError
+    );
+  });
 
   test('rejects tokens signed with a version older than the grace period', async () => {
     const v1 = new JWTWithRotation(new JWTKeyRotation({ currentVersion: 1, secrets }));
@@ -248,6 +325,12 @@ describe('jwt key rotation', () => {
       new JWTKeyRotation({ currentVersion: 3, secrets, gracePeriodVersions: 2 })
     );
     await expect(wide.verify(token, options)).resolves.toBeDefined();
+  });
+
+  test('reports expiry rather than a signature error from an older secret', async () => {
+    const service = new JWTWithRotation(new JWTKeyRotation({ currentVersion: 2, secrets }));
+    const token = await service.sign({}, { ...options, expiresIn: -10 });
+    await expect(service.verify(token, options)).rejects.toBeInstanceOf(JWTExpiredError);
   });
 
   test('signs with the current version in the kid header', async () => {
@@ -267,23 +350,21 @@ describe('jwt key rotation', () => {
     const wrongKid = await jwt({ a: 1 }, secrets.get(1)!, { ...options, keyId: 'v2' });
     await expect(service.verify(wrongKid, options)).resolves.toMatchObject({ a: 1 });
 
-    const foreign = await jwt({}, 'some-other-secret-value', { ...options, keyId: 'v2' });
+    const foreign = await jwt({}, SECRET, { ...options, keyId: 'v2' });
     await expect(service.verify(foreign, options)).rejects.toBeInstanceOf(JWTInvalidSignatureError);
     await expect(service.verify('garbage', options)).rejects.toBeInstanceOf(JWTError);
   });
 
   test('throws when the current version has no secret', async () => {
     const service = new JWTWithRotation(
-      new JWTKeyRotation({ currentVersion: 9, secrets: new Map([[1, 'secret-one-value']]) })
+      new JWTKeyRotation({ currentVersion: 9, secrets: new Map([[1, ONE]]) })
     );
     await expect(service.sign({}, options)).rejects.toThrow('current version 9');
   });
 
   test('initKeyRotationFromEnv defaults to version 1 and requires at least one secret', () => {
     expect(
-      new JWTWithRotation(
-        initKeyRotationFromEnv({ JWT_SECRET_V1: 'secret-one-value' })
-      ).getCurrentVersion()
+      new JWTWithRotation(initKeyRotationFromEnv({ JWT_SECRET_V1: ONE })).getCurrentVersion()
     ).toBe(1);
     expect(() => initKeyRotationFromEnv({})).toThrow('No JWT secrets');
   });

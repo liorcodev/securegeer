@@ -129,6 +129,16 @@ export class JWTAudienceMismatchError extends JWTError {
 }
 
 /**
+ * Thrown when the signing or verification secret is missing or too short
+ */
+export class JWTInvalidSecretError extends JWTError {
+  constructor(minLength: number) {
+    super(`Secret must be at least ${minLength} characters long`);
+    this.name = 'JWTInvalidSecretError';
+  }
+}
+
+/**
  * Thrown when time format string is invalid (should be like "1h", "7d")
  */
 export class JWTInvalidTimeFormatError extends JWTError {

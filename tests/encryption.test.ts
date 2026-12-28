@@ -132,6 +132,31 @@ describe('key rotation', () => {
     expect(await wide.decrypt(encrypted)).toBe('data');
   });
 
+  test('gracePeriodVersions 0 rejects the previous version with a DecryptionError', async () => {
+    const encrypted = await new EncryptionWithRotation(
+      new EncryptionKeyRotation({ currentVersion: 1, secrets })
+    ).encrypt('data');
+    const strict = new EncryptionKeyRotation({
+      currentVersion: 2,
+      secrets,
+      gracePeriodVersions: 0
+    });
+    expect(strict.getValidSecrets().map(s => s.version)).toEqual([2]);
+    expect(strict.isVersionValid(1)).toBe(false);
+    await expect(new EncryptionWithRotation(strict).decrypt(encrypted)).rejects.toBeInstanceOf(
+      DecryptionError
+    );
+  });
+
+  test('decryptJSON with rotation throws DecryptionError for non-JSON plaintext', async () => {
+    const service = new EncryptionWithRotation(
+      new EncryptionKeyRotation({ currentVersion: 1, secrets })
+    );
+    await expect(service.decryptJSON(await service.encrypt('not json'))).rejects.toBeInstanceOf(
+      DecryptionError
+    );
+  });
+
   test('getValidSecrets lists current first, then the grace-period versions', () => {
     const rotation = new EncryptionKeyRotation({ currentVersion: 3, secrets });
     expect(rotation.getValidSecrets().map(s => s.version)).toEqual([3, 2]);
